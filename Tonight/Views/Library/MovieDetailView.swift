@@ -24,6 +24,8 @@ struct MovieDetailView: View {
     #if os(tvOS)
     @Environment(\.openURL) private var openURL
     @State private var appleTVMovieURL: URL?
+    @State private var finishedLinkLookup = false
+    @State private var openWhenReady = false
     @State private var appleTVOpenRequest: UUID?
     @State private var appleTVOpenError: String?
     @Environment(\.colorScheme) private var televisionScheme
@@ -69,7 +71,19 @@ struct MovieDetailView: View {
         }
         #if os(tvOS)
         .task(id: movie.id) {
-            guard recommendationContext != nil, movie.resolutionStatus == .resolved else { return }
+            guard let context = recommendationContext else { return }
+            finishedLinkLookup = false
+            appleTVMovieURL = nil
+            defer {
+                if !Task.isCancelled {
+                    finishedLinkLookup = true
+                    if openWhenReady {
+                        openWhenReady = false
+                        openRecommendation(context)
+                    }
+                }
+            }
+            guard movie.resolutionStatus == .resolved else { return }
             let query = AppleTVMovieLinkQuery(title: movie.title, year: movie.releaseYear ?? movie.importedYear)
             do {
                 let url = try await AppleTVMovieLinkResolver.shared.link(for: query)
@@ -90,6 +104,12 @@ struct MovieDetailView: View {
             get: { appleTVOpenError != nil },
             set: { if !$0 { appleTVOpenError = nil } }
         )) {
+            if let context = recommendationContext, context.event.response == .pending {
+                Button("Mark Watched Anyway") {
+                    context.onChoose()
+                    if context.event.response == .accepted { dismiss() }
+                }
+            }
             Button("OK", role: .cancel) { appleTVOpenError = nil }
         } message: {
             Text(appleTVOpenError ?? "")
@@ -315,21 +335,22 @@ struct MovieDetailView: View {
         HStack(spacing: 24) {
             if let context = recommendationContext {
                 if context.event.response == .pending {
-                    Button(appleTVMovieURL == nil ? "Choose" : "Open in Apple TV",
-                           systemImage: appleTVMovieURL == nil ? "checkmark" : "tv") {
-                        context.onChoose()
-                        guard context.event.response == .accepted else { return }
-                        if let url = appleTVMovieURL { openURL(url) }
-                        dismiss()
+                    Button("Open in Apple TV", systemImage: "tv") {
+                        if finishedLinkLookup {
+                            openRecommendation(context)
+                        } else {
+                            openWhenReady = true
+                        }
                     }
                     .buttonStyle(AppleTVActionButtonStyle(prominent: true))
                     .focused($televisionActionFocus, equals: .primary)
                     .onMoveCommand { direction in
                         if direction == .up { televisionActionFocus = .back }
                     }
-                    .accessibilityHint(appleTVMovieURL == nil
-                        ? "Chooses this recommendation and marks it watched"
-                        : "Chooses this recommendation, marks it watched, and opens its Apple TV page")
+                    .accessibilityHint("Marks this recommendation watched and opens its Apple TV page")
+                    if openWhenReady {
+                        ProgressView().accessibilityLabel("Finding the Apple TV movie")
+                    }
                 } else if context.event.response == .accepted {
                     if let url = appleTVMovieURL {
                         Link("Open in Apple TV", destination: url)
@@ -387,6 +408,18 @@ struct MovieDetailView: View {
             }
         }
         .focusSection()
+    }
+
+    private func openRecommendation(_ context: MovieRecommendationContext) {
+        guard context.event.response == .pending else { return }
+        guard let url = appleTVMovieURL else {
+            appleTVOpenError = "Tonight couldn’t confirm the exact Apple TV link for this movie."
+            return
+        }
+        context.onChoose()
+        guard context.event.response == .accepted else { return }
+        openURL(url)
+        dismiss()
     }
 
     private func openLibraryMovieInAppleTV() async {
