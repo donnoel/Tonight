@@ -7,7 +7,7 @@ private enum AppleTVSection: String, CaseIterable, Identifiable {
     var id: Self { self }
     var symbol: String {
         switch self {
-        case .tonight: "movieclapper.fill"
+        case .tonight: "moon.fill"
         case .library: "rectangle.stack.fill"
         case .deals: "tag.fill"
         case .history: "clock.arrow.circlepath"
