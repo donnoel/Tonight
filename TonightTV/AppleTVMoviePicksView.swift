@@ -15,12 +15,14 @@ struct AppleTVMoviePicksView: View {
     let respond: (RecommendationEvent, RecommendationResponse) -> Void
     @Environment(\.appleTVPageFocusRequest) private var pageFocusRequest
     @Environment(\.appleTVPageIsActive) private var pageIsActive
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @AppStorage("tonightMedia") private var media = TonightMedia.movies
     @State private var showsTuning = false
     @State private var showsCollection = false
     @State private var selectedEvent: RecommendationEvent?
+    @State private var focusedChoiceID: UUID?
     @State private var lastPosterID: UUID?
     @State private var lastHeaderControl = PickFocus.mood
     @FocusState private var pickFocus: PickFocus?
@@ -99,6 +101,15 @@ struct AppleTVMoviePicksView: View {
             } else if events.count == 1, let event = events.first,
                       event.response == .accepted, let movie = event.movie {
                 chosenFeature(event: event, movie: movie)
+                    .task(id: scenePhase == .active && selectedEvent == nil) {
+                        // The poster row disappears after a choice. Wait for the return from Apple TV.
+                        guard scenePhase == .active, pageIsActive, selectedEvent == nil,
+                              !showsTuning, !showsCollection, focusedChoiceID != event.id else { return }
+                        await Task.yield()
+                        guard !Task.isCancelled, canFocusRefresh else { return }
+                        pickFocus = .refresh
+                        focusedChoiceID = event.id
+                    }
             } else {
                 HStack(alignment: .top, spacing: 40) {
                     ForEach(Array(events.prefix(3).enumerated()), id: \.element.id) { position, event in
